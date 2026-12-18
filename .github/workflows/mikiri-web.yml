@@ -1,0 +1,50 @@
+name: mikiri-web
+# Miai（Mikiri）のブラウザ用ファイルを作り、公開フォルダ site/mikiri/ に置きます。手動で1回だけ実行します。
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: mikiri-web
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 3.1.74
+          actions-cache-folder: emsdk-cache
+      - name: Mikiri を取得（動作確認した版に固定）
+        run: |
+          git clone https://github.com/nanomena/mikiri /tmp/mikiri
+          git -C /tmp/mikiri checkout b60a57b7db9b3b7c559ee2616c01f5b613d0826f
+      - name: ブラウザ用ファイルをビルド
+        working-directory: /tmp/mikiri/bindings/web
+        run: |
+          npx -y -p typescript@5.7.3 tsc -p tsconfig.build.json
+          bash build_wasm.sh
+          ls -la dist
+      - name: 公開フォルダに置く
+        run: |
+          rm -rf site/mikiri && mkdir -p site/mikiri/wgsl
+          cp -r /tmp/mikiri/bindings/web/dist/. site/mikiri/
+          cp /tmp/mikiri/bindings/web/wgsl/mikiri_v1.wgsl site/mikiri/wgsl/
+          cp /tmp/mikiri/LICENSE site/mikiri/LICENSE
+          find site/mikiri -name '*.d.ts' -delete
+          test -f site/mikiri/index.js && test -f site/mikiri/mikiri.mjs && test -f site/mikiri/mikiri.wasm
+      - name: 保存
+        run: |
+          git config user.name "mikiri-bot"
+          git config user.email "mikiri-bot@users.noreply.github.com"
+          git add site/mikiri
+          git diff --cached --quiet || (git commit -m "Mikiri のブラウザ用ファイルを追加" && git push)
+      - name: 公開（train を動かして Pages を更新）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run train.yml --ref "${GITHUB_REF_NAME}"
